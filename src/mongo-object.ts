@@ -18,6 +18,16 @@ const REMOVED_MARKER = '______MONGO_OBJECT_REMOVED______'
 
 export type MongoDoc = Record<string, unknown>
 
+export interface MongoObjectOptions {
+  /**
+   * Pass `false` if the object is a normal document rather than a MongoDB modifier.
+   * Keys that start with `$` are then treated as ordinary keys, and `operator` is
+   * always `null`. Otherwise top-level keys that start with `$` are assumed to be
+   * operators.
+   */
+  isModifier?: boolean
+}
+
 export interface GetFlatObjectOptions {
   /**
    * Pass `true` to keep entire arrays
@@ -82,6 +92,8 @@ export default class MongoObject {
 
   private _genericAffectedKeys: Record<string, string | null> = Object.create(null)
 
+  private readonly _isModifier: boolean
+
   private readonly _obj: MongoDoc
 
   private readonly _objectPositions = new Set<string>()
@@ -98,6 +110,9 @@ export default class MongoObject {
    * @constructor
    * @param obj
    * @param blackboxKeys A list of the names of keys that shouldn't be traversed
+   * @param [options]
+   * @param [options.isModifier=true] Pass `false` to treat keys that start with `$` as
+   *   ordinary keys rather than as MongoDB operators
    * @returns {undefined}
    *
    * Creates a new MongoObject instance. The object passed as the first argument
@@ -105,9 +120,14 @@ export default class MongoObject {
    * upon creation of the instance, the object will have any `undefined` keys
    * removed recursively.
    */
-  constructor(obj: MongoDoc, blackboxKeys: string[] = []) {
+  constructor(
+    obj: MongoDoc,
+    blackboxKeys: string[] = [],
+    { isModifier = true }: MongoObjectOptions = {}
+  ) {
     this._obj = obj
     this._blackboxKeys = blackboxKeys
+    this._isModifier = isModifier
     this._reParseObj()
   }
 
@@ -134,7 +154,7 @@ export default class MongoObject {
       isWithinArray?: boolean
     ): void {
       // Adjust for first-level modifier operators
-      if (operator == null && affectedKey?.substring(0, 1) === '$') {
+      if (self._isModifier && operator == null && affectedKey?.substring(0, 1) === '$') {
         operator = affectedKey
         affectedKey = null
       }
@@ -249,12 +269,12 @@ export default class MongoObject {
 
           if (v === undefined) {
             delete (val as Record<string, any>)[k]
-          } else if (k !== '$slice') {
+          } else if (!self._isModifier || k !== '$slice') {
             parseObj(
               self,
               v,
               currentPosition != null ? `${currentPosition}[${k}]` : k,
-              appendAffectedKey(affectedKey, k),
+              self._appendAffectedKey(affectedKey, k),
               operator,
               adjusted,
               isWithinArray
@@ -274,6 +294,21 @@ export default class MongoObject {
         this._affectedPositions.set(key, position)
       }
     })
+  }
+
+  private _appendAffectedKey(
+    affectedKey: string | null | undefined,
+    key: string
+  ): string | null | undefined {
+    // `$each` is only special within a modifier
+    if (!this._isModifier && key === '$each') {
+      return affectedKey != null && affectedKey.length > 0 ? `${affectedKey}.${key}` : key
+    }
+    return appendAffectedKey(affectedKey, key)
+  }
+
+  private _extractOp(position: string): string | null {
+    return this._isModifier ? extractOp(position) : null
   }
 
   /**
@@ -298,7 +333,7 @@ export default class MongoObject {
       func.call({
         value: this.getValueForPosition(position),
         isArrayItem: this._arrayItemPositions.has(position),
-        operator: extractOp(position),
+        operator: this._extractOp(position),
         position,
         key: this._affectedKeys[position],
         genericKey: this._genericAffectedKeys[position],
@@ -372,8 +407,8 @@ export default class MongoObject {
       const subkey = subkeys[i]
 
       // We don't store modifiers
-      if (subkey.length > 0 && subkey.substring(0, 1) !== '$') {
-        affectedKey = appendAffectedKey(affectedKey, subkey)
+      if (subkey.length > 0 && (!this._isModifier || subkey.substring(0, 1) !== '$')) {
+        affectedKey = this._appendAffectedKey(affectedKey, subkey)
       }
 
       // If we've reached the key in the object tree that needs setting or
@@ -457,7 +492,7 @@ export default class MongoObject {
     if (position !== undefined) {
       return {
         value: this.getValueForPosition(position),
-        operator: extractOp(position)
+        operator: this._extractOp(position)
       }
     }
 
@@ -478,7 +513,7 @@ export default class MongoObject {
       if (value !== undefined) {
         return {
           value,
-          operator: extractOp(pos)
+          operator: this._extractOp(pos)
         }
       }
     }
@@ -751,12 +786,13 @@ export default class MongoObject {
    *
    * @method MongoObject._positionToKey
    * @param position
+   * @param [options] The options you would pass to the MongoObject constructor
    * @returns The key that this position in an object would affect.
    */
-  static _positionToKey(position: string): string | null | undefined {
+  static _positionToKey(position: string, options?: MongoObjectOptions): string | null | undefined {
     // XXX Probably a better way to do this, but this is
     // foolproof for now.
-    const mDoc = new MongoObject({})
+    const mDoc = new MongoObject({}, [], options)
     mDoc.setValueForPosition(position, 1) // Value doesn't matter
     return mDoc.getKeyForPosition(position)
   }
