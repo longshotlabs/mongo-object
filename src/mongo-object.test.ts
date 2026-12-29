@@ -321,6 +321,48 @@ describe('MongoObject', () => {
     assert.equal(arrayDoc.getPositionForKey('items.1.b'), undefined)
   })
 
+  test('removeArrayItems supports blackbox objects that contain themselves', () => {
+    const a: Record<string, any> = { v: 1 }
+    a.self = a
+    const mo = new MongoObject({ a, items: [1, 2] }, ['a'])
+    mo.removeValueForPosition('items[0]')
+    mo.removeArrayItems()
+    assert.equal((mo.getObject().a as any).self, a)
+    assert.deepStrictEqual(mo.getObject().items, [2])
+  })
+
+  test('removeArrayItems supports blackbox arrays that contain themselves', () => {
+    const list: any[] = [1, 2]
+    list.push(list)
+    const mo = new MongoObject({ a: { list, sameList: list } }, ['a'])
+    mo.setValueForPosition('a[list][0]', undefined)
+    mo.removeArrayItems()
+    const a = mo.getObject().a as any
+    assert.equal(a.list.length, 2)
+    assert.equal(a.list[0], 2)
+    assert.equal(a.list[1], a.list)
+    assert.equal(a.sameList, a.list)
+  })
+
+  test('removeArrayItems keeps empty array slots', () => {
+    const untouched: any[] = []
+    untouched[2] = 100
+    const changed: any[] = []
+    changed[1] = 1
+    changed[3] = 3
+    changed.length = 5
+    const mo = new MongoObject({ untouched, changed })
+    mo.removeValueForPosition('changed[1]')
+    mo.removeArrayItems()
+
+    const result = mo.getObject() as Record<string, any[]>
+    assert.equal(result.untouched.length, 3)
+    assert.deepStrictEqual(Object.keys(result.untouched), ['2'])
+    assert.equal(result.changed.length, 4)
+    assert.deepStrictEqual(Object.keys(result.changed), ['2'])
+    assert.equal(result.changed[2], 3)
+  })
+
   test('prototype property names are safe in parsed documents and lookup indexes', () => {
     const names = ['__proto__', 'constructor', 'prototype', 'toString', 'hasOwnProperty']
     const empty = new MongoObject({})
