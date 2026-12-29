@@ -63,21 +63,35 @@ interface MongoUpdateDoc {
   $unset?: Record<string, any>
 }
 
-// Traverse and pull out removed array items at this point
-function removeMarkedArrayItems(obj: any): void {
-  each(obj, (val, indexOrProp): undefined => {
-    // Move deeper into the object
-    const next = obj[indexOrProp]
+// Remove marked items in place, so that every reference to the array sees the
+// change, and without dropping any empty slots.
+function compactMarkedArray(array: any[]): void {
+  let writeIndex = array.indexOf(REMOVED_MARKER)
+  if (writeIndex === -1) return
 
-    // If we can go no further, then quit
-    if (isBasicObject(next)) {
-      removeMarkedArrayItems(next)
-    } else if (Array.isArray(next)) {
-      obj[indexOrProp] = next.filter((item) => item !== REMOVED_MARKER)
-      removeMarkedArrayItems(obj[indexOrProp])
+  for (let readIndex = writeIndex + 1; readIndex < array.length; readIndex++) {
+    if (array[readIndex] === REMOVED_MARKER) continue
+    if (Object.hasOwn(array, readIndex)) {
+      array[writeIndex] = array[readIndex]
+    } else {
+      delete array[writeIndex]
     }
+    writeIndex++
+  }
+  array.length = writeIndex
+}
 
-    return undefined
+// Traverse and pull out removed array items at this point. Blackbox values are
+// included, and they may contain themselves, so visit everything only once.
+function removeMarkedArrayItems(obj: any, seen = new Set<unknown>()): void {
+  if (seen.has(obj)) return
+  seen.add(obj)
+
+  if (Array.isArray(obj)) compactMarkedArray(obj)
+
+  each(obj, (val): undefined => {
+    // If we can go no further, then quit
+    if (isBasicObject(val) || Array.isArray(val)) removeMarkedArrayItems(val, seen)
   })
 }
 
