@@ -77,6 +77,15 @@ function testSet(
   })
 }
 
+function getNodes(mDoc: MongoObject): any[] {
+  const nodes: any[] = []
+  mDoc.forEachNode(function (this: any) {
+    const { key, genericKey, operator, position, value } = this
+    nodes.push({ key, genericKey, operator, position, value })
+  })
+  return nodes
+}
+
 describe('MongoObject', () => {
   test('round trip', () => {
     // Round Trip Tests
@@ -816,5 +825,75 @@ describe('MongoObject', () => {
       'foo',
       '$set'
     )
+  })
+
+  describe('isModifier: false', () => {
+    const options = { isModifier: false }
+
+    test('treats top-level $ keys as ordinary keys', () => {
+      const mDoc = new MongoObject({ $body: { a: 1 }, $text: 'x', b: 2 }, [], options)
+      assert.equal(mDoc.affectsKey('$body'), true)
+      assert.equal(mDoc.affectsGenericKey('$body.a'), true)
+      assert.equal(mDoc.affectsKey('a'), false)
+      assert.deepStrictEqual(mDoc.getInfoForKey('$body'), { value: { a: 1 }, operator: null })
+      assert.deepStrictEqual(mDoc.getInfoForKey('$body.a'), { value: 1, operator: null })
+      assert.deepStrictEqual(mDoc.getFlatObject(), { '$body.a': 1, $text: 'x', b: 2 })
+      assert.deepStrictEqual(getNodes(mDoc), [
+        { key: '$body.a', genericKey: '$body.a', operator: null, position: '$body[a]', value: 1 },
+        { key: '$text', genericKey: '$text', operator: null, position: '$text', value: 'x' },
+        { key: 'b', genericKey: 'b', operator: null, position: 'b', value: 2 }
+      ])
+    })
+
+    test('respects blackboxKeys', () => {
+      const mDoc = new MongoObject({ $body: { a: 1 }, b: 2 }, ['$body'], options)
+      assert.equal(mDoc.affectsKey('$body'), true)
+      assert.equal(mDoc.affectsKey('$body.a'), false)
+      assert.deepStrictEqual(mDoc.getInfoForKey('$body'), { value: { a: 1 }, operator: null })
+    })
+
+    test('does not special-case keys named like operators', () => {
+      const mDoc = new MongoObject(
+        { $push: { a: { $each: [1], $slice: 5 } }, $pull: { b: { c: 1 } }, $each: 1, $slice: 2 },
+        [],
+        options
+      )
+      assert.deepStrictEqual(mDoc.getFlatObject(), {
+        '$push.a.$each.0': 1,
+        '$push.a.$slice': 5,
+        '$pull.b.c': 1,
+        $each: 1,
+        $slice: 2
+      })
+      assert.deepStrictEqual(mDoc.getInfoForKey('$push.a.$each'), { value: [1], operator: null })
+      assert.deepStrictEqual(mDoc.getPositionsThatCreateGenericKey('$push'), [])
+    })
+
+    test('sets, filters, and removes $ keys', () => {
+      const mDoc = new MongoObject({ $body: { a: 1 }, b: 2 }, [], options)
+      // Primitive replacing primitive updates indexes without a full reparse
+      mDoc.setValueForPosition('$body[a]', 3)
+      assert.equal(mDoc.getKeyForPosition('$body[a]'), '$body.a')
+      mDoc.addKey('$new.$each', 4, null)
+      assert.equal(mDoc.getKeyForPosition('$new[$each]'), '$new.$each')
+      mDoc.filterGenericKeys((key) => key.startsWith('$body'))
+      assert.deepStrictEqual(mDoc.getObject(), { $body: { a: 3 } })
+      mDoc.removeKey('$body')
+      assert.deepStrictEqual(mDoc.getObject(), {})
+    })
+
+    test('_positionToKey accepts the option', () => {
+      assert.equal(MongoObject._positionToKey('$body[a]'), 'a')
+      assert.equal(MongoObject._positionToKey('$body[a]', options), '$body.a')
+      assert.equal(MongoObject._positionToKey('$body', options), '$body')
+    })
+
+    test('operators are still recognized when true or not set', () => {
+      ;[undefined, {}, { isModifier: undefined }, { isModifier: true }].forEach((opts) => {
+        const mDoc = new MongoObject({ $set: { a: 1 } }, [], opts)
+        assert.equal(mDoc.affectsKey('$set'), false)
+        assert.deepStrictEqual(mDoc.getInfoForKey('a'), { value: 1, operator: '$set' })
+      })
+    })
   })
 })

@@ -12,6 +12,8 @@ export {
   reportNulls
 } from './util.ts'
 
+export type { MongoObjectOptions } from './mongo-object.ts'
+
 export { MongoObject }
 
 export default MongoObject
