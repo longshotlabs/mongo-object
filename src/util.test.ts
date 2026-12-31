@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { runInNewContext } from 'node:vm'
 
-import { cleanNulls, expandKey, makeKeyGeneric, reportNulls } from './util.ts'
+import { cleanNulls, expandKey, isBasicObject, makeKeyGeneric, reportNulls } from './util.ts'
 
 describe('util', () => {
   test('cleanNulls', () => {
@@ -190,6 +191,45 @@ describe('util', () => {
       const start = performance.now()
       assert.equal(makeKeyGeneric(key), key)
       assert.ok(performance.now() - start < 1000)
+    })
+  })
+
+  describe('isBasicObject', () => {
+    class Parent {
+      a = 1
+    }
+    class Child extends Parent {}
+
+    test('is true for plain objects, including from another context', () => {
+      for (const obj of [{}, { a: 1 }, { constructor: 1 }, runInNewContext('({ a: { b: 1 } })')]) {
+        assert.equal(isBasicObject(obj), true)
+      }
+    })
+
+    test('is false for everything else', () => {
+      const nullPrototype = Object.create(null)
+      for (const value of [
+        undefined,
+        null,
+        1,
+        'a',
+        [],
+        new Date(),
+        /a/,
+        new Map(),
+        () => {},
+        new Parent(),
+        new Child(),
+        Object.prototype,
+        nullPrototype,
+        Object.create(nullPrototype),
+        Object.create({}),
+        ...['[]', 'new Date()', '/a/', 'new Map()', '(() => {})', 'new (class A {})()'].map(
+          (code) => runInNewContext(code)
+        )
+      ]) {
+        assert.equal(isBasicObject(value), false)
+      }
     })
   })
 })

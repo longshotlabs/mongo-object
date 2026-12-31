@@ -47,7 +47,18 @@ export function cleanNulls(
  *   something that inherits from Object
  */
 export function isBasicObject(obj: any): boolean {
-  return obj === Object(obj) && Object.getPrototypeOf(obj) === Object.prototype
+  if (obj !== Object(obj)) return false
+
+  const prototype = Object.getPrototypeOf(obj)
+  if (prototype === Object.prototype) return true
+
+  // An object from another context, such as one created with the Node `vm` module, has a different
+  // `Object.prototype`. Only an `Object.prototype` has no prototype and its own `isPrototypeOf`.
+  return (
+    prototype !== null &&
+    Object.getPrototypeOf(prototype) === null &&
+    Object.prototype.hasOwnProperty.call(prototype, 'isPrototypeOf')
+  )
 }
 
 /**
