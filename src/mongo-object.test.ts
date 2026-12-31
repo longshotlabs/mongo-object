@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { runInNewContext } from 'node:vm'
 
 import MongoObject, {
   type GetFlatObjectOptions,
@@ -84,6 +85,14 @@ function getNodes(mDoc: MongoObject): any[] {
     nodes.push({ key, genericKey, operator, position, value })
   })
   return nodes
+}
+
+const getKeys = (obj: any): Array<string | null> => {
+  const keys: Array<string | null> = []
+  new MongoObject(obj).forEachNode(function (this: any) {
+    keys.push(this.key)
+  })
+  return keys
 }
 
 describe('MongoObject', () => {
@@ -937,5 +946,14 @@ describe('MongoObject', () => {
         assert.deepStrictEqual(mDoc.getInfoForKey('a'), { value: 1, operator: '$set' })
       })
     })
+  })
+
+  test('parses objects from another context', () => {
+    const code = "({ $set: { a: { b: 1 }, c: [{ d: 'x' }] }, $push: { e: { $each: [{ f: 1 }] } } })"
+    const sameContext = {
+      $set: { a: { b: 1 }, c: [{ d: 'x' }] },
+      $push: { e: { $each: [{ f: 1 }] } }
+    }
+    assert.deepEqual(getKeys(runInNewContext(code)), getKeys(sameContext))
   })
 })
