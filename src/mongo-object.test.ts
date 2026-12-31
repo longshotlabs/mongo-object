@@ -956,4 +956,43 @@ describe('MongoObject', () => {
     }
     assert.deepEqual(getKeys(runInNewContext(code)), getKeys(sameContext))
   })
+
+  test('has the same indexes as a new instance after adding a value', () => {
+    const cases: Array<[any, string, string[]?]> = [
+      [{ a: 1 }, 'b'],
+      [{ a: { b: 1 } }, 'a[c]'],
+      [{ a: {} }, 'a[c]'],
+      [{ a: [{}, { b: 1 }] }, 'a[0][b]'],
+      [{ a: [{ c: { d: 1 } }] }, 'a[0][c][e]'],
+      [{ a: { b: {} } }, 'a[b][c]', ['a.b']],
+      [{ a: 1, b: { c: 1 } }, 'b.c'],
+      [{ $set: { a: 1 } }, '$set[b]'],
+      [{ $set: { 'a.b': 1 }, $setOnInsert: { c: 1 } }, '$setOnInsert[a.b]'],
+      [{ $set: { 'a.0.b': { c: 1 } } }, '$set[a.0.b][d]'],
+      [{ $push: { a: { b: 1 } } }, '$push[a][c]'],
+      [{ $push: { a: { $each: [{ b: 1 }, {}] } } }, '$push[a][$each][1][c]'],
+      [{ $pull: { a: { b: 1 } } }, '$pull[a][c]'],
+      [{ $set: { a: 1 } }, '$unset[b]']
+    ]
+    for (const [obj, position, blackboxKeys] of cases) {
+      const changed: any = new MongoObject(obj, blackboxKeys)
+      changed.setValueForPosition(position, 'x')
+      const expected: any = new MongoObject(structuredClone(obj), blackboxKeys)
+      for (const name of Object.keys(expected)) {
+        const message = `${name} after setting ${position}`
+        // The new position is last rather than in the order of the object
+        for (const instance of [changed, expected]) {
+          for (const positions of Object.values(instance[name] ?? {})) {
+            if (name.startsWith('_positions') && Array.isArray(positions)) {
+              positions.sort((a, b) => a.position.localeCompare(b.position))
+            }
+          }
+        }
+        assert.deepEqual({ ...changed[name] }, { ...expected[name] }, message)
+        if (expected[name] instanceof Set || expected[name] instanceof Map) {
+          assert.deepEqual(changed[name], expected[name], message)
+        }
+      }
+    }
+  })
 })
