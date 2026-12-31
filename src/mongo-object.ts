@@ -2,6 +2,7 @@ import {
   appendAffectedKey,
   cleanNulls,
   each,
+  escapePositionPiece,
   expandKey,
   extractOp,
   genericKeyAffectsOtherGenericKey,
@@ -11,7 +12,9 @@ import {
   isUnsafeKeyPiece,
   keyToPosition,
   makeKeyGeneric,
-  reportNulls
+  normalizePosition,
+  reportNulls,
+  splitPosition
 } from './util.ts'
 
 const REMOVED_MARKER = '______MONGO_OBJECT_REMOVED______'
@@ -270,7 +273,9 @@ export default class MongoObject {
             parseObj(
               self,
               v,
-              currentPosition != null ? `${currentPosition}[${k}]` : k,
+              currentPosition != null
+                ? `${currentPosition}[${escapePositionPiece(k)}]`
+                : escapePositionPiece(k),
               self._appendAffectedKey(affectedKey, k),
               operator,
               adjusted,
@@ -359,14 +364,11 @@ export default class MongoObject {
   }
 
   getValueForPosition(position: string): any {
-    const subkeys = position.split('[')
+    const subkeys = splitPosition(normalizePosition(position))
     let current: any = this._obj
     const ln = subkeys.length
     for (let i = 0; i < ln; i++) {
-      let subkey = subkeys[i]
-
-      // If the subkey ends in ']', remove the ending
-      if (subkey.slice(-1) === ']') subkey = subkey.slice(0, -1)
+      const subkey = subkeys[i]
       if (!Object.hasOwn(current, subkey)) return
       current = current[subkey]
       if (!Array.isArray(current) && !isBasicObject(current) && i < ln - 1) return
@@ -381,14 +383,12 @@ export default class MongoObject {
    * @param value
    */
   setValueForPosition(position: string, value: any): void {
-    if (this._setValueForPosition(position, value)) this._reParseObj()
+    if (this._setValueForPosition(normalizePosition(position), value)) this._reParseObj()
   }
 
   /** Apply a write and report whether indexes need rebuilding. */
   private _setValueForPosition(position: string, value: any): boolean {
-    const subkeys = position
-      .split('[')
-      .map((piece) => (piece.endsWith(']') ? piece.slice(0, -1) : piece))
+    const subkeys = splitPosition(position)
     // Validate the entire path before creating or changing any properties.
     if (subkeys.some(isUnsafeKeyPiece)) return false
     let current: any = this._obj
@@ -495,7 +495,7 @@ export default class MongoObject {
     }
 
     const lastBrace = position.lastIndexOf('[')
-    const name = lastBrace === -1 ? position : position.slice(lastBrace + 1, -1)
+    const [name] = splitPosition(position.slice(lastBrace + 1))
     // These may have a special meaning
     if (name.startsWith('$')) return false
 
@@ -554,11 +554,11 @@ export default class MongoObject {
   }
 
   getKeyForPosition(position: string): string | null | undefined {
-    return this._affectedKeys[position]
+    return this._affectedKeys[normalizePosition(position)]
   }
 
   getGenericKeyForPosition(position: string): string | null | undefined {
-    return this._genericAffectedKeys[position]
+    return this._genericAffectedKeys[normalizePosition(position)]
   }
 
   /**
@@ -661,7 +661,7 @@ export default class MongoObject {
    * @returns
    */
   addKey(key: string, val: any, op: string | null): void {
-    const position = op != null ? `${op}[${key}]` : keyToPosition(key)
+    const position = op != null ? `${op}[${escapePositionPiece(key)}]` : keyToPosition(key)
     this.setValueForPosition(position, val)
   }
 
