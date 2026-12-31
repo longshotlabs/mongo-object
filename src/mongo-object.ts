@@ -214,28 +214,11 @@ export default class MongoObject {
           self._affectedKeys[currentPosition] = affectedKey
           self._genericAffectedKeys[currentPosition] = affectedKeyGeneric
 
-          const positionInfo: PositionInfo = {
+          self._addPositionInfo(affectedKeyGeneric, {
             key: affectedKey,
             operator: operator ?? null,
             position: currentPosition
-          }
-
-          if (self._positionsByGenericKey[affectedKeyGeneric] == null)
-            self._positionsByGenericKey[affectedKeyGeneric] = []
-          self._positionsByGenericKey[affectedKeyGeneric].push(positionInfo)
-
-          // Operators other than $unset will cause ancestor object keys to
-          // be auto-created.
-          if (operator != null && operator !== '$unset') {
-            MongoObject.objectsThatGenericKeyWillCreate(affectedKeyGeneric).forEach(
-              (objGenericKey) => {
-                if (self._positionsThatCreateGenericKey[objGenericKey] === undefined) {
-                  self._positionsThatCreateGenericKey[objGenericKey] = []
-                }
-                self._positionsThatCreateGenericKey[objGenericKey].push(positionInfo)
-              }
-            )
-          }
+          })
 
           // If we're within an array, mark this position so we can omit it from flat docs
           if (isWithinArray === true) self._positionsInsideArrays.add(currentPosition)
@@ -412,6 +395,7 @@ export default class MongoObject {
     const ln = subkeys.length
 
     let createdObjectsOrArrays = false
+    let filledEmptyObject = false
     let replacedObjectOrArray = false
     const isNewPosition = !Object.hasOwn(this._affectedKeys, position)
     const previousAffectedKey = this._affectedKeys[position]
@@ -458,22 +442,37 @@ export default class MongoObject {
           createdObjectsOrArrays = true
         } else if (Object.hasOwn(current, subkey) && isEmpty(current[subkey])) {
           // Empty containers were endpoints until this mutation.
-          createdObjectsOrArrays = true
+          filledEmptyObject = true
         }
 
         // Move deeper into the object
-        if (!Object.hasOwn(current, subkey)) return createdObjectsOrArrays
+        if (!Object.hasOwn(current, subkey)) return createdObjectsOrArrays || filledEmptyObject
         current = current[subkey]
 
         // If we can go no further, then quit
         if (!Array.isArray(current) && !isBasicObject(current) && i < ln - 1)
-          return createdObjectsOrArrays
+          return createdObjectsOrArrays || filledEmptyObject
       }
+    }
+
+    // Rebuilding the indexes is slow for large objects, so avoid it when adding a simple value
+    if (
+      isNewPosition &&
+      !createdObjectsOrArrays &&
+      !replacedObjectOrArray &&
+      value !== undefined &&
+      !Array.isArray(value) &&
+      !isBasicObject(value) &&
+      isBasicObject(current) &&
+      this._addPositionToIndexes(position)
+    ) {
+      return false
     }
 
     // Structural changes require refreshing all indexes and endpoint metadata.
     return (
       createdObjectsOrArrays ||
+      filledEmptyObject ||
       replacedObjectOrArray ||
       isNewPosition ||
       previousAffectedKey !== affectedKey ||
@@ -481,6 +480,73 @@ export default class MongoObject {
       Array.isArray(value) ||
       isBasicObject(value)
     )
+  }
+
+  /**
+   * Adds a new position to the indexes without rebuilding them. The value must not be an object or
+   * array, and it must be in an object that already existed.
+   *
+   * @returns False if the indexes need rebuilding instead
+   */
+  private _addPositionToIndexes(position: string): boolean {
+    const operator = this._extractOp(position)
+    if (operator !== null && !['$set', '$setOnInsert', '$push', '$addToSet'].includes(operator)) {
+      return false
+    }
+
+    const lastBrace = position.lastIndexOf('[')
+    const name = lastBrace === -1 ? position : position.slice(lastBrace + 1, -1)
+    // These may have a special meaning
+    if (name.startsWith('$')) return false
+
+    let key = name
+    const parentPosition = lastBrace === -1 ? null : position.slice(0, lastBrace)
+    const isTopLevel =
+      parentPosition === null || parentPosition === '$set' || parentPosition === '$setOnInsert'
+    if (!isTopLevel) {
+      const parentKey = this._affectedKeys[parentPosition]
+      const parentGenericKey = this._genericAffectedKeys[parentPosition]
+      if (
+        parentKey == null ||
+        parentGenericKey == null ||
+        this._blackboxKeys.includes(parentGenericKey)
+      ) {
+        return false
+      }
+      key = `${parentKey}.${name}`
+    }
+
+    // Which position is first depends on the order of everything in the object
+    const genericKey = makeKeyGeneric(key)
+    if (genericKey === null || this._affectedPositions.has(key)) return false
+
+    this._affectedKeys[position] = key
+    this._affectedPositions.set(key, position)
+    this._genericAffectedKeys[position] = genericKey
+    this._addPositionInfo(genericKey, { key, operator, position })
+
+    if (parentPosition !== null) {
+      this._parentPositions.add(parentPosition)
+      this._objectPositions.add(parentPosition)
+      if (this._positionsInsideArrays.has(parentPosition)) {
+        this._positionsInsideArrays.add(position)
+      }
+    }
+    return true
+  }
+
+  private _addPositionInfo(genericKey: string, positionInfo: PositionInfo): void {
+    this._positionsByGenericKey[genericKey] ??= []
+    this._positionsByGenericKey[genericKey].push(positionInfo)
+
+    // Operators other than $unset will cause ancestor object keys to
+    // be auto-created.
+    if (positionInfo.operator !== null && positionInfo.operator !== '$unset') {
+      for (const objGenericKey of MongoObject.objectsThatGenericKeyWillCreate(genericKey)) {
+        this._positionsThatCreateGenericKey[objGenericKey] ??= []
+        this._positionsThatCreateGenericKey[objGenericKey].push(positionInfo)
+      }
+    }
   }
 
   removeValueForPosition(position: string): void {
