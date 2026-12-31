@@ -233,9 +233,60 @@ export function makeKeyGeneric(key: string): string | null {
   return genericKey
 }
 
+// Brackets separate the pieces of a position, so any that are in the name of a property are replaced
+// with these. The first character is one that nobody should be using.
+const ESCAPE = '\uE000'
+const escapes: Record<string, string> = {
+  '[': `${ESCAPE}1`,
+  ']': `${ESCAPE}2`,
+  [ESCAPE]: `${ESCAPE}0`
+}
+const unescapes: Record<string, string> = { 0: ESCAPE, 1: '[', 2: ']' }
+
+/**
+ * @param piece The name of a property, which may be a key such as `a.$[b].c` in a modifier
+ * @returns The piece to use in a position
+ */
+export function escapePositionPiece(piece: string): string {
+  return piece.replace(/[[\]\uE000]/g, (character) => escapes[character])
+}
+
+function unescapePositionPiece(piece: string): string {
+  if (!piece.includes(ESCAPE)) return piece
+  return piece.replace(/\uE000([012])/g, (_, code: string) => unescapes[code])
+}
+
+/**
+ * Escapes positional operators in a position, such as `$set[a.$[b].c]`. We can do this for these
+ * because there is no other valid meaning. Positions from this package are already escaped.
+ */
+export function normalizePosition(position: string): string {
+  const firstBrace = position.indexOf('[')
+  if (firstBrace === -1 || !position.includes('.$[', firstBrace)) return position
+  return (
+    position.slice(0, firstBrace) +
+    position
+      .slice(firstBrace)
+      .replace(
+        /\.\$(\[[^\][]*\])(?=[.\]])/g,
+        (_, brackets: string) => `.$${escapePositionPiece(brackets)}`
+      )
+  )
+}
+
+/**
+ * @returns The names of the properties in a position
+ */
+export function splitPosition(position: string): string[] {
+  return position
+    .split('[')
+    .map((piece) => unescapePositionPiece(piece.endsWith(']') ? piece.slice(0, -1) : piece))
+}
+
 export function keyToPosition(key: string, wrapAll = false): string {
   let position = ''
-  key.split('.').forEach((piece, i) => {
+  key.split('.').forEach((unescapedPiece, i) => {
+    const piece = escapePositionPiece(unescapedPiece)
     if (i === 0 && !wrapAll) {
       position += piece
     } else {
@@ -268,7 +319,7 @@ export function isUnsafeKeyPiece(piece: string): boolean {
  * @param obj Object
  */
 export function expandKey(val: any, key: string, obj: any): void {
-  const subkeys = key.split('[').map((piece) => (piece.endsWith(']') ? piece.slice(0, -1) : piece))
+  const subkeys = splitPosition(normalizePosition(key))
   if (subkeys.some(isUnsafeKeyPiece)) return
   let current = obj
   for (let i = 0, ln = subkeys.length; i < ln; i++) {

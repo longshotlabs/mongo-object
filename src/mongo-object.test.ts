@@ -995,4 +995,67 @@ describe('MongoObject', () => {
       }
     }
   })
+
+  describe('keys that have brackets', () => {
+    const keys = [
+      'a[b]',
+      'a[',
+      'a]',
+      '[',
+      ']',
+      '][',
+      'a.$[].b',
+      'a.$[b]',
+      '\uE000',
+      '\uE0001[',
+      'a[0]'
+    ]
+
+    test('gets, changes, and removes the correct value', () => {
+      for (const key of keys) {
+        for (const getObj of [
+          (value: any): any => ({ [key]: value, a: { b: 1 } }),
+          (value: any): any => ({ a: { b: 1 }, c: [{ [key]: value }] }),
+          (value: any): any => ({ $set: { [key]: value, a: { b: 1 } } }),
+          (value: any): any => ({ $set: { c: { [key]: value } } })
+        ]) {
+          for (const newValue of ['new', { d: 1 }, undefined]) {
+            const mongoObject = new MongoObject(getObj('old'))
+            mongoObject.forEachNode(function (this: any) {
+              if (this.value === 'old') this.updateValue(newValue)
+            })
+            // This removes keys that are `undefined`
+            const expected = new MongoObject(getObj(newValue)).getObject()
+            assert.deepEqual(mongoObject.getObject(), expected)
+          }
+        }
+      }
+    })
+
+    test('can find and add a key', () => {
+      for (const key of keys) {
+        const mongoObject = new MongoObject({ $set: { [key]: { c: 1 } } })
+        assert.deepEqual(mongoObject.getInfoForKey(`${key}.c`), { operator: '$set', value: 1 })
+
+        const added = new MongoObject({ $set: { z: 1 } })
+        added.addKey(key, 2, '$set')
+        assert.deepEqual(added.getObject(), { $set: { z: 1, [key]: 2 } })
+        assert.deepEqual(added.getInfoForKey(key), { operator: '$set', value: 2 })
+      }
+    })
+
+    test('allows positional operators in a position', () => {
+      const mongoObject = new MongoObject({ $set: { 'a.$[b].c': 1 } })
+      assert.equal(mongoObject.getValueForPosition('$set[a.$[b].c]'), 1)
+      assert.equal(mongoObject.getKeyForPosition('$set[a.$[b].c]'), 'a.$[b].c')
+      mongoObject.setValueForPosition('$set[a.$[b].d]', 2)
+      mongoObject.setValueForPosition('$set[a.$[]][e]', 3)
+      assert.deepEqual(mongoObject.getObject(), {
+        $set: { 'a.$[b].c': 1, 'a.$[b].d': 2, 'a.$[]': { e: 3 } }
+      })
+      // A `$` that is followed by another piece
+      const other = new MongoObject({ $set: { 'a.$': { b: 1 } } })
+      assert.equal(other.getValueForPosition('$set[a.$][b]'), 1)
+    })
+  })
 })

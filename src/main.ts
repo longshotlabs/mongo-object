@@ -3,6 +3,7 @@ import MongoObject from './mongo-object.ts'
 export {
   appendAffectedKey,
   cleanNulls,
+  escapePositionPiece,
   expandKey,
   extractOp,
   genericKeyAffectsOtherGenericKey,
