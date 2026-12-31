@@ -113,6 +113,10 @@ export default class MongoObject {
 
   private readonly _obj: MongoDoc
 
+  // Objects and arrays that we know have something in them. Checking is slow for a large object, and
+  // removing anything rebuilds the indexes, which resets this.
+  private _notEmpty = new WeakSet<object>()
+
   private readonly _objectPositions = new Set<string>()
 
   private readonly _parentPositions = new Set<string>()
@@ -159,6 +163,7 @@ export default class MongoObject {
     this._parentPositions.clear()
     this._positionsInsideArrays.clear()
     this._objectPositions.clear()
+    this._notEmpty = new WeakSet()
     this._arrayItemPositions.clear()
 
     function parseObj(
@@ -440,9 +445,13 @@ export default class MongoObject {
           const nextPiece = subkeys[i + 1]
           current[subkey] = Number.isNaN(parseInt(nextPiece, 10)) ? {} : []
           createdObjectsOrArrays = true
-        } else if (Object.hasOwn(current, subkey) && isEmpty(current[subkey])) {
-          // Empty containers were endpoints until this mutation.
-          filledEmptyObject = true
+        } else if (Object.hasOwn(current, subkey) && !this._notEmpty.has(current[subkey])) {
+          if (isEmpty(current[subkey])) {
+            // Empty containers were endpoints until this mutation.
+            filledEmptyObject = true
+          } else if (typeof current[subkey] === 'object') {
+            this._notEmpty.add(current[subkey])
+          }
         }
 
         // Move deeper into the object

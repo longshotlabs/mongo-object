@@ -1058,4 +1058,20 @@ describe('MongoObject', () => {
       assert.equal(other.getValueForPosition('$set[a.$][b]'), 1)
     })
   })
+
+  test('setValueForPosition updates the indexes after an object becomes empty', () => {
+    const mongoObject = new MongoObject({ $set: { a: { b: 1 } } })
+    mongoObject.setValueForPosition('$set[a][c]', 2)
+    mongoObject.removeValueForPosition('$set[a][b]')
+    mongoObject.removeValueForPosition('$set[a][c]')
+    assert.deepEqual(mongoObject.getObject(), { $set: { a: {} } })
+    assert.deepEqual(mongoObject.getFlatObject(), { a: {} })
+    mongoObject.setValueForPosition('$set[a][d]', 3)
+    assert.deepEqual(mongoObject.getObject(), { $set: { a: { d: 3 } } })
+    assert.deepEqual(mongoObject.getInfoForKey('a.d'), { operator: '$set', value: 3 })
+    assert.deepEqual(
+      new MongoObject(mongoObject.getObject()).getFlatObject(),
+      mongoObject.getFlatObject()
+    )
+  })
 })
