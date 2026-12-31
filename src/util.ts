@@ -190,6 +190,10 @@ export function isObject(value: any): boolean {
   return value != null && (type === 'object' || type === 'function')
 }
 
+const MAX_CACHED_KEYS = 5000
+const MAX_CACHED_KEY_LENGTH = 200
+const genericKeyCache = new Map<string, string>()
+
 /* Takes a specific string that uses any mongo-style positional update
  * dot notation and returns a generic string equivalent. Replaces all numeric
  * positional "pieces" (e.g. '.1') or any other positional operator
@@ -200,7 +204,22 @@ export function isObject(value: any): boolean {
  */
 export function makeKeyGeneric(key: string): string | null {
   if (typeof key !== 'string') return null
-  return key.replace(/\.([0-9]+|\$\[[^\]]*\])(?=\.|$)/g, '.$')
+  // The first piece is never an array index
+  if (!key.includes('.')) return key
+
+  const cachedKey = genericKeyCache.get(key)
+  if (cachedKey !== undefined) return cachedKey
+
+  // An identifier within the brackets can't contain `[`
+  const genericKey = key.replace(/\.([0-9]+|\$\[[^\][]*\])(?=\.|$)/g, '.$')
+
+  // Limit the size of the cache
+  if (key.length <= MAX_CACHED_KEY_LENGTH) {
+    if (genericKeyCache.size >= MAX_CACHED_KEYS) genericKeyCache.clear()
+    genericKeyCache.set(key, genericKey)
+  }
+
+  return genericKey
 }
 
 export function keyToPosition(key: string, wrapAll = false): string {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { cleanNulls, expandKey, reportNulls } from './util.ts'
+import { cleanNulls, expandKey, makeKeyGeneric, reportNulls } from './util.ts'
 
 describe('util', () => {
   test('cleanNulls', () => {
@@ -146,5 +146,50 @@ describe('util', () => {
     expandKey(2, 'child[value]', doc)
     assert.deepStrictEqual(inherited, { child: { value: 1 } })
     assert.deepStrictEqual(doc.child, { value: 2 })
+  })
+
+  describe('makeKeyGeneric', () => {
+    test('replaces array indexes and positional operators', () => {
+      for (const [key, expected] of [
+        ['a', 'a'],
+        ['', ''],
+        ['0', '0'],
+        ['a.b', 'a.b'],
+        ['a.0', 'a.$'],
+        ['a.10.b.2', 'a.$.b.$'],
+        ['a.0.1', 'a.$.$'],
+        ['a.$', 'a.$'],
+        ['a.$[].b', 'a.$.b'],
+        ['a.$[el].b', 'a.$.b'],
+        ['a.0b', 'a.0b'],
+        ['a.$[el]b', 'a.$[el]b'],
+        ['a.$[', 'a.$[']
+      ]) {
+        assert.equal(makeKeyGeneric(key), expected)
+        // Again, now that the result may be cached
+        assert.equal(makeKeyGeneric(key), expected)
+      }
+      assert.equal(makeKeyGeneric(undefined as unknown as string), null)
+    })
+
+    test('works with more keys than are cached', () => {
+      for (let i = 0; i < 12000; i++) {
+        assert.equal(makeKeyGeneric(`k${i}.${i}.x`), `k${i}.$.x`)
+      }
+      assert.equal(makeKeyGeneric('k1.1.x'), 'k1.$.x')
+    })
+
+    test('works with keys that are too long to cache', () => {
+      const name = 'a'.repeat(500)
+      assert.equal(makeKeyGeneric(`${name}.0.b`), `${name}.$.b`)
+      assert.equal(makeKeyGeneric(`${name}.0.b`), `${name}.$.b`)
+    })
+
+    test('is fast for long keys', () => {
+      const key = `a${'.$['.repeat(100000)}`
+      const start = performance.now()
+      assert.equal(makeKeyGeneric(key), key)
+      assert.ok(performance.now() - start < 1000)
+    })
   })
 })
